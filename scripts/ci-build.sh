@@ -16,7 +16,6 @@ MODE="${MODE:-probe}"
 VERSION="${CHROMIUM_VERSION:?CHROMIUM_VERSION is required}"
 ROOT="$HOME/chromium"
 SRC="$ROOT/src"
-export DEPOT_TOOLS_UPDATE=0
 export SCCACHE_DIR="${SCCACHE_DIR:-$HOME/.cache/sccache}"
 export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-9G}"
 
@@ -53,6 +52,11 @@ if [ ! -d "$HOME/depot_tools" ]; then
     "$HOME/depot_tools"
 fi
 export PATH="$HOME/depot_tools:$PATH"
+# Bootstrap depot_tools (downloads its python etc.). This must run before
+# DEPOT_TOOLS_UPDATE=0 is set, otherwise fetch/gclient refuse to start
+# with "python3_bin_reldir.txt not found".
+update_depot_tools
+export DEPOT_TOOLS_UPDATE=0
 
 # Fetch Chromium without history, then pin to the requested tag.
 mkdir -p "$ROOT"
