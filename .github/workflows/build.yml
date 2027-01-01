@@ -27,8 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Split restore/save instead of actions/cache: its post-job save is
+      # skipped when the job is cancelled (run #4 lost the whole sccache
+      # that way). An explicit save step with if: always() still runs
+      # after a failure/cancellation grace period.
       - name: Restore sccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/sccache
           key: sccache-${{ inputs.chromium_version }}-${{ github.run_id }}
@@ -40,6 +44,15 @@ jobs:
           MODE: ${{ inputs.mode }}
           CHROMIUM_VERSION: ${{ inputs.chromium_version }}
         run: bash scripts/ci-build.sh
+
+      # Only build mode saves: a probe's near-empty cache would become the
+      # most recent restore-keys match and shadow a full build cache.
+      - name: Save sccache
+        if: always() && inputs.mode == 'build'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/sccache
+          key: sccache-${{ inputs.chromium_version }}-${{ github.run_id }}
 
       - name: Upload artifacts
         if: always()
