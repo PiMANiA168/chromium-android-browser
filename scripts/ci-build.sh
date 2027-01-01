@@ -2,6 +2,15 @@
 # CI build for GitHub Actions (public repo standard runner).
 # Env: MODE=probe|build, CHROMIUM_VERSION=<tag>
 set -euo pipefail
+export GIT_TERMINAL_PROMPT=0
+# Tee everything into an artifact log so failures are readable without
+# signing in to GitHub (the workflow uploads artifacts/ even on failure).
+if [ -n "${GITHUB_WORKSPACE:-}" ]; then
+  mkdir -p "$GITHUB_WORKSPACE/artifacts"
+  exec > >(tee "$GITHUB_WORKSPACE/artifacts/ci.log") 2>&1
+fi
+export PS4='+ $(date -u +%H:%M:%S) '
+set -x
 
 MODE="${MODE:-probe}"
 VERSION="${CHROMIUM_VERSION:?CHROMIUM_VERSION is required}"
@@ -31,9 +40,12 @@ report "after freeing disk"
 # sccache for compile caching across jobs (persisted via Actions cache).
 if ! command -v sccache >/dev/null; then
   sudo apt-get update -qq
-  sudo apt-get install -y -qq sccache
+  sudo apt-get install -y -qq sccache || echo "sccache install failed"
 fi
-sccache --version
+sccache --version || echo "sccache unavailable (ok for probe)"
+
+git config --global user.email "ci@example.invalid"
+git config --global user.name "ci"
 
 # depot_tools (shallow).
 if [ ! -d "$HOME/depot_tools" ]; then
