@@ -20,6 +20,23 @@ SRC="$ROOT/src"
 export SCCACHE_DIR="${SCCACHE_DIR:-$HOME/.cache/sccache}"
 export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-9G}"
 
+# Retry a network-bound step with backoff. Run #5 died in gclient sync
+# when an external mirror (freedesktop wayland-protocols) returned
+# HTTP 429 during `git remote update`; that is transient and the sync
+# resumes from already-fetched deps, so retrying beats failing the job.
+retry() {
+  local attempt=1 delay=60
+  until "$@"; do
+    if [ "$attempt" -ge 3 ]; then
+      echo "retry: giving up after $attempt attempts: $*" >&2
+      return 1
+    fi
+    echo "retry: attempt $attempt failed, sleeping ${delay}s: $*"
+    sleep "$delay"
+    attempt=$((attempt + 1)); delay=$((delay * 3))
+  done
+}
+
 report() {
   echo "=== disk report: $1 ==="
   df -h / "$HOME" || true
@@ -68,12 +85,14 @@ export DEPOT_TOOLS_UPDATE=0
 mkdir -p "$ROOT"
 cd "$ROOT"
 if [ ! -d "$SRC" ]; then
-  fetch --nohooks --no-history android
+  retry fetch --nohooks --no-history android
 fi
 cd "$SRC"
-git fetch --depth 1 origin "refs/tags/$VERSION"
+retry git fetch --depth 1 origin "refs/tags/$VERSION"
 git checkout -f FETCH_HEAD
-gclient sync --no-history --nohooks --delete_unversioned_trees
+# -j4 caps parallel dep fetches (runner has 4 CPUs anyway), which also
+# reduces burst load on small external mirrors that rate-limit (429).
+retry gclient sync --no-history --nohooks --delete_unversioned_trees -j 4
 report "after source fetch"
 
 # Chromium hooks (clang, SDK, NDK, gn...). Deliberately NOT running
@@ -82,7 +101,7 @@ report "after source fetch"
 # does not use, which pushed ninja past the job timeout and lost the
 # whole sccache. Chromium bundles its toolchain; the minimal system
 # packages above are installed with sccache.
-gclient runhooks
+retry gclient runhooks
 report "after runhooks"
 
 # Configure the build.
