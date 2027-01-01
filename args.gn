@@ -1,0 +1,24 @@
+# GN args for the Android arm64 release build.
+# Kept light for GitHub Actions: no symbols, no ThinLTO/PGO, sccache wrapper.
+target_os = "android"
+target_cpu = "arm64"
+
+is_debug = false
+is_official_build = false
+is_component_build = false
+dcheck_always_on = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+
+use_remoteexec = false
+cc_wrapper = "sccache"
+chrome_pgo_phase = 0
+disable_android_lint = true
+
+# Provisional package name. Fix before the first real release build:
+# changing it later breaks update installs.
+chrome_public_manifest_package = "io.github.pimania168.browser"
