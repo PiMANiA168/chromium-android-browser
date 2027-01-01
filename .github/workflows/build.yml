@@ -1,0 +1,50 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe = fetch + gn gen only, build = full APK build"
+        type: choice
+        options: [probe, build]
+        default: probe
+      chromium_version:
+        description: "Chromium version tag to build"
+        type: string
+        default: "153.0.8010.37"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore sccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sccache
+          key: sccache-${{ inputs.chromium_version }}-${{ github.run_id }}
+          restore-keys: |
+            sccache-${{ inputs.chromium_version }}-
+
+      - name: Fetch and build
+        env:
+          MODE: ${{ inputs.mode }}
+          CHROMIUM_VERSION: ${{ inputs.chromium_version }}
+        run: bash scripts/ci-build.sh
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-${{ inputs.mode }}-${{ inputs.chromium_version }}
+          path: artifacts/
+          if-no-files-found: ignore
