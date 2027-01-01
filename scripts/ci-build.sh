@@ -11,6 +11,7 @@ if [ -n "${GITHUB_WORKSPACE:-}" ]; then
 fi
 export PS4='+ $(date -u +%H:%M:%S) '
 set -x
+START_EPOCH=$(date +%s)
 
 MODE="${MODE:-probe}"
 VERSION="${CHROMIUM_VERSION:?CHROMIUM_VERSION is required}"
@@ -36,10 +37,15 @@ sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
   /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
 report "after freeing disk"
 
-# sccache for compile caching across jobs (persisted via Actions cache).
+# sccache for compile caching across jobs (persisted via Actions cache),
+# plus the few system libraries host tools may link against. Try without
+# apt-get update first (the runner's package lists are fresh enough and
+# update alone took ~100s in run #4).
 if ! command -v sccache >/dev/null; then
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq sccache || echo "sccache install failed"
+  sudo apt-get install -y -qq sccache file libnss3 \
+    || { sudo apt-get update -qq \
+         && sudo apt-get install -y -qq sccache file libnss3; } \
+    || echo "sccache install failed"
 fi
 sccache --version || echo "sccache unavailable (ok for probe)"
 
@@ -70,8 +76,12 @@ git checkout -f FETCH_HEAD
 gclient sync --no-history --nohooks --delete_unversioned_trees
 report "after source fetch"
 
-# System build dependencies, then Chromium hooks (clang, SDK, NDK, gn...).
-sudo build/install-build-deps.sh --android --no-prompt
+# Chromium hooks (clang, SDK, NDK, gn...). Deliberately NOT running
+# build/install-build-deps.sh: in run #4 it took 48 minutes installing
+# desktop/i386 libraries (gtk, i386 libs) that an Android arm64 build
+# does not use, which pushed ninja past the job timeout and lost the
+# whole sccache. Chromium bundles its toolchain; the minimal system
+# packages above are installed with sccache.
 gclient runhooks
 report "after runhooks"
 
@@ -86,15 +96,26 @@ if [ "$MODE" = "probe" ]; then
   exit 0
 fi
 
-# Build, bounded so the sccache cache can be saved before the 6h job limit.
+# Build, bounded so the sccache cache can be saved before the job limit
+# (timeout-minutes: 350 in the workflow). The budget is computed from
+# elapsed time, not fixed: run #4 used a fixed 280m ninja timeout after
+# ~87m of setup, the job was cancelled at 350m, actions/cache's post step
+# was skipped, and all compile work was lost. Finish ninja by start+322m,
+# leaving ~28m for stats, cache save and artifact upload.
 # If ninja times out, the job still succeeds with an INCOMPLETE marker and
 # the next run resumes from the compile cache.
+ELAPSED_MIN=$(( ($(date +%s) - START_EPOCH) / 60 ))
+NINJA_BUDGET_MIN=$(( 322 - ELAPSED_MIN ))
+if [ "$NINJA_BUDGET_MIN" -lt 30 ]; then NINJA_BUDGET_MIN=30; fi
+echo "elapsed=${ELAPSED_MIN}m ninja_budget=${NINJA_BUDGET_MIN}m"
 sccache --start-server || true
 set +e
-timeout 280m autoninja -C out/Release chrome_public_apk
+timeout "${NINJA_BUDGET_MIN}m" autoninja -C out/Release chrome_public_apk
 status=$?
 set -e
 sccache --show-stats || true
+# Flush/stop the server so the cache directory is consistent for saving.
+sccache --stop-server || true
 report "after build attempt"
 
 mkdir -p "$GITHUB_WORKSPACE/artifacts"
