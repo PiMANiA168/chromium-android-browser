@@ -16,6 +16,12 @@ ffmpeg_branding = "Chrome"
 
 use_remoteexec = false
 cc_wrapper = "sccache"
+# Clang modules make every compile non-cacheable for sccache
+# (-fmodules, plus -Xclang module flags): run #6 compiled 35,360/77,002
+# actions in the full ninja budget with 0 cache writes, so resuming
+# across jobs never progressed. Without modules the compiles are
+# cacheable and later runs resume from the Actions cache.
+use_clang_modules = false
 chrome_pgo_phase = 0
 disable_android_lint = true
 
