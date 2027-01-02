@@ -55,15 +55,34 @@ sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
 report "after freeing disk"
 
 # sccache for compile caching across jobs (persisted via Actions cache),
-# plus the few system libraries host tools may link against. Try without
-# apt-get update first (the runner's package lists are fresh enough and
-# update alone took ~100s in run #4).
+# plus the few system libraries host tools may link against. Use the
+# pinned upstream release binary, not apt's 0.7.7: that old version
+# classified every Chromium compile in run #6 as non-cacheable
+# (-fmodules / -Xclang unknown flags, 0 cache writes), so nothing was
+# ever saved to resume from. args.gn also disables clang modules.
+# Try apt without apt-get update first (the runner's package lists are
+# fresh enough and update alone took ~100s in run #4).
+SCCACHE_VERSION="v0.23.0"
 if ! command -v sccache >/dev/null; then
-  sudo apt-get install -y -qq sccache file libnss3 \
-    || { sudo apt-get update -qq \
-         && sudo apt-get install -y -qq sccache file libnss3; } \
-    || echo "sccache install failed"
+  tmp="$(mktemp -d)"
+  base="https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION"
+  asset="sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+  if retry curl -fsSL -o "$tmp/$asset" "$base/$asset" \
+     && retry curl -fsSL -o "$tmp/$asset.sha256" "$base/$asset.sha256" \
+     && (cd "$tmp" && sha256sum -c "$asset.sha256") \
+     && tar -xzf "$tmp/$asset" -C "$tmp" --strip-components=1; then
+    sudo install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
+  else
+    echo "sccache release download failed; falling back to apt"
+    sudo apt-get install -y -qq sccache \
+      || { sudo apt-get update -qq && sudo apt-get install -y -qq sccache; } \
+      || echo "sccache install failed"
+  fi
+  rm -rf "$tmp"
 fi
+sudo apt-get install -y -qq file libnss3 \
+  || { sudo apt-get update -qq && sudo apt-get install -y -qq file libnss3; } \
+  || echo "file/libnss3 install failed"
 sccache --version || echo "sccache unavailable (ok for probe)"
 
 git config --global user.email "ci@example.invalid"
